@@ -37,6 +37,7 @@ llm = ChatOpenAI(model="gpt-4o-mini")
 def load_data(state: DataState) -> DataState:
     """Load CSV into DataFrame."""
     state["df"] = pd.read_csv(state["csv_path"])
+    print("loading data from: ", state["csv_path"])
     return state
 
 
@@ -70,7 +71,8 @@ def reasoning_node(state: DataState) -> DataState:
         "Given this dataset summary, decide which single action is most appropriate: "
         "'clean_missing', 'remove_outliers', or 'both'.\n\n"
         f"{state['summary']}\n\n"
-        "Respond only with one of: clean_missing, remove_outliers, both."
+        "Respond only with one of: clean_missing, remove_outliers or both."
+        "'both' means applying both clean_missing and remove_outliers, 'none' means no action is needed."
     )
     decision = llm.invoke(prompt).content.strip().lower()
     if decision not in ["clean_missing", "remove_outliers", "both"]:
@@ -104,6 +106,11 @@ def remove_outliers(state: DataState) -> DataState:
     state["df"] = df
     return state
 
+def both(state: DataState) -> DataState:
+    """Handle missing values and outliers by calling handle_missing_values and remove_outliers nodes."""
+    state = handle_missing_values(state)
+    state = remove_outliers(state)
+    return state
 
 def describe_data(state: DataState) -> DataState:
     """Describe numeric columns after any cleaning."""
@@ -125,6 +132,7 @@ def route_action(state: DataState) -> str:
     mapping = {
         "clean_missing": "handle_missing_values",
         "remove_outliers": "remove_outliers",
+        "both": "both",
         "none": "describe_data",
     }
     return mapping.get(state["action"], "describe_data")
@@ -141,6 +149,7 @@ workflow.add_node("summarize_data", summarize_data)
 workflow.add_node("reasoning_node", reasoning_node)
 workflow.add_node("handle_missing_values", handle_missing_values)
 workflow.add_node("remove_outliers", remove_outliers)
+workflow.add_node("both", both)
 workflow.add_node("describe_data", describe_data)
 workflow.add_node("output_results", output_results)
 
@@ -150,10 +159,12 @@ workflow.add_edge("summarize_data", "reasoning_node")
 workflow.add_conditional_edges("reasoning_node", route_action, {
     "handle_missing_values": "handle_missing_values",
     "remove_outliers": "remove_outliers",
+    "both": "both",
     "describe_data": "describe_data",
 })
 workflow.add_edge("handle_missing_values", "describe_data")
 workflow.add_edge("remove_outliers", "describe_data")
+workflow.add_edge("both", "describe_data")
 workflow.add_edge("describe_data", "output_results")
 workflow.add_edge("output_results", END)
 
@@ -184,7 +195,7 @@ if __name__ == "__main__":
     save_graph_visualization()
     
     # Run the workflow
-    csv_path = str(PROJECT_ROOT / "data" / "missing.csv")
+    csv_path = str(PROJECT_ROOT / "data" / "missing_and_outliers.csv")
     init_state: DataState = {
         "csv_path": csv_path,
         "df": None,
